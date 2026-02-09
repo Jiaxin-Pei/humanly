@@ -46,6 +46,11 @@ interface EnvConfig {
   awsAccessKeyId?: string;
   awsSecretAccessKey?: string;
 
+  // Google Cloud Storage
+  gcsProjectId?: string;
+  gcsBucketName?: string;
+  gcsKeyFilePath?: string;
+
   // AI Configuration
   aiProvider: 'openai' | 'anthropic' | 'mock';
   aiApiKey?: string;
@@ -132,6 +137,11 @@ export const env: EnvConfig = {
   awsRegion: process.env.AWS_REGION,
   awsAccessKeyId: process.env.AWS_ACCESS_KEY_ID,
   awsSecretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+
+  // Google Cloud Storage
+  gcsProjectId: process.env.GCS_PROJECT_ID,
+  gcsBucketName: process.env.GCS_BUCKET_NAME,
+  gcsKeyFilePath: process.env.GCS_KEY_FILE_PATH,
 
   // AI Configuration
   aiProvider: (getEnv('AI_PROVIDER', 'mock') as 'openai' | 'anthropic' | 'mock'),

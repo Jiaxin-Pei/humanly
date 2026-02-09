@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "name": "humanly-app",
+  "buildCommand": "npm run build --workspace=@humory/shared && npm run build --workspace=@humory/editor && npm run build --workspace=@humory/frontend-user",
+  "devCommand": "npm run dev --workspace=@humory/frontend-user",
+  "installCommand": "npm install --legacy-peer-deps",
+  "framework": "nextjs",
+  "outputDirectory": "packages/frontend-user/.next",
+  "env": {
+    "NEXT_PUBLIC_API_URL": "https://api.writehumanly.net/api/v1",
+    "NEXT_PUBLIC_WS_URL": "wss://api.writehumanly.net"
+  }
+}

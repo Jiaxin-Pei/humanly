@@ -1,0 +1,6 @@
+{
+  "buildCommand": "cd ../.. && npm run build --workspace=@humory/shared && npm run build --workspace=@humory/editor && npm run build --workspace=@humory/frontend-user",
+  "installCommand": "cd ../.. && npm ci --legacy-peer-deps || npm install --legacy-peer-deps",
+  "framework": "nextjs",
+  "outputDirectory": ".next"
+}

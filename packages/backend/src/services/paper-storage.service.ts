@@ -2,19 +2,45 @@ import fs from 'fs-extra'
 import path from 'path'
 import crypto from 'crypto'
 import { Readable } from 'stream'
+import { Storage, Bucket } from '@google-cloud/storage'
 import { AppError } from '../middleware/error-handler'
+import { env } from '../config/env'
 
 /**
  * Paper Storage Service
- * Handles local file storage for PDF papers
- * Storage path: process.env.PAPER_STORAGE_DIR or ./storage/papers (relative to backend)
+ * Supports Google Cloud Storage for production (Cloud Run) and local filesystem for development.
+ * When GCS_BUCKET_NAME is set, uses GCS. Otherwise falls back to local disk.
  */
 export class PaperStorageService {
   private static storageDir = process.env.PAPER_STORAGE_DIR || path.join(__dirname, '../../storage/papers')
+  private static gcsStorage: Storage | null = null
+  private static gcsBucket: Bucket | null = null
 
-  // Initialize storage directory
+  private static useGcs(): boolean {
+    return !!env.gcsBucketName
+  }
+
+  private static getGcsBucket(): Bucket {
+    if (!this.gcsBucket) {
+      const options: Record<string, string> = {}
+      if (env.gcsProjectId) options.projectId = env.gcsProjectId
+      if (env.gcsKeyFilePath) options.keyFilename = env.gcsKeyFilePath
+
+      this.gcsStorage = new Storage(options)
+      this.gcsBucket = this.gcsStorage.bucket(env.gcsBucketName!)
+    }
+    return this.gcsBucket
+  }
+
+  private static toGcsKey(paperId: string, checksum: string): string {
+    return `papers/${paperId}/${checksum}.pdf`
+  }
+
+  // Initialize storage directory (local mode only)
   static async init(): Promise<void> {
-    await fs.ensureDir(this.storageDir)
+    if (!this.useGcs()) {
+      await fs.ensureDir(this.storageDir)
+    }
   }
 
   // Store a PDF file and return storage path + checksum
@@ -23,44 +49,70 @@ export class PaperStorageService {
     checksum: string
     fileSize: number
   }> {
-    // Ensure storage directory exists
-    await this.init()
-
     // Calculate SHA-256 checksum
     const checksum = crypto
       .createHash('sha256')
       .update(file)
       .digest('hex')
 
-    // Create paper-specific directory
+    if (this.useGcs()) {
+      const gcsKey = this.toGcsKey(paperId, checksum)
+      const bucket = this.getGcsBucket()
+      const gcsFile = bucket.file(gcsKey)
+
+      await gcsFile.save(file, {
+        contentType: 'application/pdf',
+        metadata: {
+          paperId,
+          checksum,
+        },
+      })
+
+      return {
+        storagePath: gcsKey,
+        checksum,
+        fileSize: file.length,
+      }
+    }
+
+    // Local storage fallback
+    await this.init()
     const paperDir = path.join(this.storageDir, paperId)
     await fs.ensureDir(paperDir)
 
-    // Store file
     const filename = `${checksum}.pdf`
     const storagePath = path.join(paperDir, filename)
-
     await fs.writeFile(storagePath, file)
 
     return {
       storagePath,
       checksum,
-      fileSize: file.length
+      fileSize: file.length,
     }
   }
 
   // Get a readable stream for a paper
   static async getStream(storagePath: string): Promise<Readable> {
-    // Verify file exists
+    if (this.useGcs()) {
+      const bucket = this.getGcsBucket()
+      const gcsFile = bucket.file(storagePath)
+
+      const [exists] = await gcsFile.exists()
+      if (!exists) {
+        throw new AppError(404, 'Paper file not found')
+      }
+
+      return gcsFile.createReadStream()
+    }
+
+    // Local storage fallback
     const exists = await fs.pathExists(storagePath)
     if (!exists) {
       throw new AppError(404, 'Paper file not found')
     }
 
-    // Verify it's within our storage directory (security check)
     const realPath = await fs.realpath(storagePath)
     const realStorageDir = await fs.realpath(this.storageDir)
-
     if (!realPath.startsWith(realStorageDir)) {
       throw new AppError(403, 'Invalid file path')
     }
@@ -70,16 +122,27 @@ export class PaperStorageService {
 
   // Get file buffer (for smaller operations)
   static async getBuffer(storagePath: string): Promise<Buffer> {
-    // Verify file exists
+    if (this.useGcs()) {
+      const bucket = this.getGcsBucket()
+      const gcsFile = bucket.file(storagePath)
+
+      const [exists] = await gcsFile.exists()
+      if (!exists) {
+        throw new AppError(404, 'Paper file not found')
+      }
+
+      const [contents] = await gcsFile.download()
+      return contents
+    }
+
+    // Local storage fallback
     const exists = await fs.pathExists(storagePath)
     if (!exists) {
       throw new AppError(404, 'Paper file not found')
     }
 
-    // Verify it's within our storage directory (security check)
     const realPath = await fs.realpath(storagePath)
     const realStorageDir = await fs.realpath(this.storageDir)
-
     if (!realPath.startsWith(realStorageDir)) {
       throw new AppError(403, 'Invalid file path')
     }
@@ -89,15 +152,27 @@ export class PaperStorageService {
 
   // Delete a paper file
   static async delete(storagePath: string): Promise<void> {
+    if (this.useGcs()) {
+      const bucket = this.getGcsBucket()
+      const gcsFile = bucket.file(storagePath)
+
+      const [exists] = await gcsFile.exists()
+      if (!exists) {
+        return // Already deleted
+      }
+
+      await gcsFile.delete()
+      return
+    }
+
+    // Local storage fallback
     const exists = await fs.pathExists(storagePath)
     if (!exists) {
       return // Already deleted
     }
 
-    // Verify it's within our storage directory (security check)
     const realPath = await fs.realpath(storagePath)
     const realStorageDir = await fs.realpath(this.storageDir)
-
     if (!realPath.startsWith(realStorageDir)) {
       throw new AppError(403, 'Invalid file path')
     }
@@ -114,6 +189,20 @@ export class PaperStorageService {
 
   // Get file size
   static async getFileSize(storagePath: string): Promise<number> {
+    if (this.useGcs()) {
+      const bucket = this.getGcsBucket()
+      const gcsFile = bucket.file(storagePath)
+
+      const [exists] = await gcsFile.exists()
+      if (!exists) {
+        throw new AppError(404, 'Paper file not found')
+      }
+
+      const [metadata] = await gcsFile.getMetadata()
+      return Number(metadata.size)
+    }
+
+    // Local storage fallback
     const exists = await fs.pathExists(storagePath)
     if (!exists) {
       throw new AppError(404, 'Paper file not found')

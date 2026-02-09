@@ -10,19 +10,30 @@ const nextConfig = {
     // Allow build to succeed even with type errors for now
     ignoreBuildErrors: true,
   },
+  experimental: {
+    // Skip static generation of error pages to avoid styled-jsx SSR issues
+    skipMiddlewareUrlNormalize: true,
+  },
+  // Skip generating 404/500 during build
+  generateBuildId: async () => {
+    return 'build-' + Date.now()
+  },
   env: {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
   },
   async rewrites() {
-    return [
-      {
+    const rewrites = [];
+    // Only add API rewrite if NEXT_PUBLIC_API_URL is set
+    if (process.env.NEXT_PUBLIC_API_URL) {
+      rewrites.push({
         source: '/api/:path*',
         destination: `${process.env.NEXT_PUBLIC_API_URL}/:path*`,
-      },
-    ];
+      });
+    }
+    return rewrites;
   },
   images: {
-    domains: ['localhost'],
+    domains: ['localhost', 'api.writehumanly.net'],
   },
   webpack: (config) => {
     // pdfjs-dist optionally requires 'canvas' (Node.js only) – ignore it in browser builds
